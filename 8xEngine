@@ -1,0 +1,1976 @@
+--=============================================================================
+--  8xEngine
+--  Immediate-mode UI library for the Vector Lua Engine.
+--  Base library for all 8x scripts.
+--
+--  Global table: engine        (aliases: x8)
+--
+--  Frame order:
+--      engine.new_frame()
+--      engine.begin_window(...) / widgets / engine.end_window()
+--      engine.render()
+--=============================================================================
+
+engine = {}
+x8     = engine
+engine.VERSION = "1.0.0"
+
+--=============================================================================
+--  MOUSE
+--
+--  draw.* renders in overlay-client space. utility.get_mouse_pos() returns
+--  absolute desktop coordinates, which are NOT the same space and produce a
+--  constant hit-test offset. input.get_mouse_position() is already client
+--  space, so "auto" prefers it and falls back only if unavailable.
+--=============================================================================
+
+engine.mouse_mode = "auto"      -- "auto" | "client" | "absolute"
+engine.offset_x   = 0
+engine.offset_y   = 0
+
+local function _read_mouse()
+    local mode = engine.mouse_mode
+
+    if mode ~= "absolute" and input and input.get_mouse_position then
+        local ok, mx, my = pcall(input.get_mouse_position)
+        if ok and mx then
+            return mx + engine.offset_x, my + engine.offset_y
+        end
+    end
+
+    local ok, mx, my = pcall(utility.get_mouse_pos)
+    if ok and mx then
+        return mx + engine.offset_x, my + engine.offset_y
+    end
+    return 0, 0
+end
+
+--=============================================================================
+--  THEME
+--=============================================================================
+
+local DARK = {
+    window_bg         = {0.10, 0.10, 0.13, 0.96},
+    window_border     = {0.28, 0.28, 0.35, 1.00},
+    window_shadow     = {0.00, 0.00, 0.00, 0.45},
+    window_rounding   = 5,
+    title_bg          = {0.13, 0.13, 0.18, 1.00},
+    title_text        = {1.00, 1.00, 1.00, 1.00},
+    title_height      = 24,
+    title_font_size   = 14,
+
+    accent            = {0.22, 0.54, 0.88, 1.00},
+    accent_hovered    = {0.30, 0.62, 0.96, 1.00},
+    accent_dim        = {0.15, 0.38, 0.62, 1.00},
+    accent_text       = {1.00, 1.00, 1.00, 1.00},
+
+    text              = {0.92, 0.92, 0.92, 1.00},
+    text_dim          = {0.55, 0.55, 0.62, 1.00},
+    text_hovered      = {1.00, 1.00, 1.00, 1.00},
+
+    widget_bg         = {0.18, 0.18, 0.23, 1.00},
+    widget_hovered    = {0.26, 0.26, 0.33, 1.00},
+    widget_height     = 18,
+    widget_rounding   = 3,
+    widget_padding    = 5,
+
+    check_on          = {0.18, 0.72, 0.38, 1.00},
+    check_mark        = {1.00, 1.00, 1.00, 1.00},
+    check_size        = 14,
+
+    slider_track      = {0.14, 0.14, 0.18, 1.00},
+    slider_fill       = {0.22, 0.54, 0.88, 1.00},
+    slider_grab       = {0.40, 0.70, 1.00, 1.00},
+
+    button_normal     = {0.20, 0.20, 0.26, 1.00},
+    button_hovered    = {0.28, 0.28, 0.38, 1.00},
+    button_active     = {0.22, 0.54, 0.88, 1.00},
+
+    popup_bg          = {0.12, 0.12, 0.16, 0.98},
+    popup_border      = {0.28, 0.28, 0.35, 1.00},
+
+    separator_color   = {0.28, 0.28, 0.35, 0.85},
+    inner_padding     = 8,
+    item_spacing      = 5,
+    font_size         = 13,
+
+    scrollbar_bg      = {0.10, 0.10, 0.14, 0.80},
+    scrollbar_grab    = {0.32, 0.32, 0.42, 1.00},
+    scrollbar_hov     = {0.50, 0.50, 0.64, 1.00},
+    scrollbar_w       = 6,
+
+    resize_col        = {0.38, 0.38, 0.50, 0.75},
+    resize_col_hov    = {0.65, 0.65, 0.82, 1.00},
+    resize_size       = 12,
+
+    collapse_arrow    = {0.60, 0.60, 0.72, 1.00},
+    collapse_arrow_on = {0.22, 0.54, 0.88, 1.00},
+
+    close_color       = {0.55, 0.55, 0.60, 1.00},
+    close_hovered     = {1.00, 0.32, 0.32, 1.00},
+    close_bg_hovered  = {0.42, 0.08, 0.08, 0.75},
+
+    tab_bg            = {0.15, 0.15, 0.20, 1.00},
+    tab_hovered       = {0.23, 0.23, 0.30, 1.00},
+    tab_active        = {0.18, 0.34, 0.52, 1.00},
+    tab_border        = {0.30, 0.30, 0.38, 1.00},
+    tab_height        = 34,
+    tab_rounding      = 3,
+    tab_padding       = 6,
+    tab_icon_size     = 18,
+    tab_spacing       = 4,
+
+    image_bg          = {0.12, 0.12, 0.16, 1.00},
+    image_border      = {0.28, 0.28, 0.35, 1.00},
+    image_loading     = {0.48, 0.48, 0.58, 1.00},
+    image_failed      = {0.90, 0.25, 0.25, 1.00},
+
+    tooltip_bg        = {0.08, 0.08, 0.11, 0.97},
+    tooltip_border    = {0.30, 0.30, 0.38, 1.00},
+    tooltip_text      = {0.95, 0.95, 0.95, 1.00},
+}
+
+local LIGHT = {
+    window_bg         = {0.94, 0.95, 0.97, 0.97},
+    window_border     = {0.72, 0.74, 0.78, 1.00},
+    window_shadow     = {0.00, 0.00, 0.00, 0.18},
+    title_bg          = {0.87, 0.89, 0.92, 1.00},
+    title_text        = {0.00, 0.00, 0.00, 1.00},
+
+    text              = {0.00, 0.00, 0.00, 1.00},
+    text_dim          = {0.00, 0.00, 0.00, 1.00},
+    text_hovered      = {0.00, 0.00, 0.00, 1.00},
+
+    widget_bg         = {0.86, 0.88, 0.91, 1.00},
+    widget_hovered    = {0.78, 0.81, 0.85, 1.00},
+
+    check_mark        = {1.00, 1.00, 1.00, 1.00},
+
+    slider_track      = {0.82, 0.84, 0.88, 1.00},
+
+    button_normal     = {0.85, 0.87, 0.90, 1.00},
+    button_hovered    = {0.77, 0.80, 0.85, 1.00},
+
+    popup_bg          = {0.96, 0.97, 0.98, 0.99},
+    popup_border      = {0.70, 0.72, 0.76, 1.00},
+
+    separator_color   = {0.70, 0.72, 0.76, 0.90},
+
+    scrollbar_bg      = {0.86, 0.87, 0.90, 0.80},
+    scrollbar_grab    = {0.66, 0.68, 0.72, 1.00},
+    scrollbar_hov     = {0.48, 0.50, 0.56, 1.00},
+
+    resize_col        = {0.62, 0.64, 0.70, 0.75},
+    resize_col_hov    = {0.36, 0.38, 0.44, 1.00},
+
+    collapse_arrow    = {0.42, 0.44, 0.50, 1.00},
+
+    close_color       = {0.45, 0.45, 0.50, 1.00},
+    close_hovered     = {0.85, 0.15, 0.15, 1.00},
+    close_bg_hovered  = {0.95, 0.75, 0.75, 0.85},
+
+    tab_bg            = {0.87, 0.89, 0.92, 1.00},
+    tab_hovered       = {0.80, 0.83, 0.87, 1.00},
+    tab_active        = {0.72, 0.78, 0.86, 1.00},
+    tab_border        = {0.70, 0.72, 0.76, 1.00},
+
+    image_bg          = {0.88, 0.90, 0.93, 1.00},
+    image_border      = {0.70, 0.72, 0.76, 1.00},
+    image_loading     = {0.45, 0.47, 0.52, 1.00},
+
+    tooltip_bg        = {0.97, 0.98, 0.99, 0.98},
+    tooltip_border    = {0.70, 0.72, 0.76, 1.00},
+    tooltip_text      = {0.00, 0.00, 0.00, 1.00},
+}
+
+local function _copy(t)
+    local o = {}
+    for k, v in pairs(t) do
+        if type(v) == "table" then
+            local c = {}
+            for i = 1, #v do c[i] = v[i] end
+            o[k] = c
+        else
+            o[k] = v
+        end
+    end
+    return o
+end
+
+engine.theme  = _copy(DARK)
+engine.themes = {}
+
+engine.themes.dark  = _copy(DARK)
+engine.themes.light = _copy(LIGHT)
+
+-- Named accents, lightly desaturated.
+engine.accents = {
+    red    = {0.85, 0.40, 0.40},
+    blue   = {0.42, 0.60, 0.88},
+    cyan   = {0.34, 0.76, 0.84},
+    green  = {0.48, 0.80, 0.54},
+    yellow = {0.88, 0.80, 0.44},
+    orange = {0.93, 0.62, 0.32},
+    pink   = {0.90, 0.56, 0.72},
+    purple = {0.66, 0.55, 0.88},
+    white  = {0.90, 0.92, 0.95},
+    grey   = {0.60, 0.63, 0.68},
+}
+
+local function _shade(c, amt)
+    return { math.max(0, math.min(1, c[1] + amt)),
+             math.max(0, math.min(1, c[2] + amt)),
+             math.max(0, math.min(1, c[3] + amt)),
+             c[4] or 1 }
+end
+
+local function _lum(c)
+    return 0.299 * c[1] + 0.587 * c[2] + 0.114 * c[3]
+end
+
+engine.shade = _shade
+
+-- Merge a preset name or partial table into the live theme.
+function engine.set_theme(name_or_table)
+    local src = type(name_or_table) == "string"
+                and engine.themes[name_or_table]
+                or  name_or_table
+    if not src then return false end
+    for k, v in pairs(src) do engine.theme[k] = v end
+    return true
+end
+
+-- Recolour every accent-derived key in one call.
+function engine.set_accent(accent)
+    if type(accent) == "string" then accent = engine.accents[accent] end
+    if type(accent) ~= "table" then return false end
+
+    local a  = { accent[1], accent[2], accent[3], accent[4] or 1 }
+    local t  = engine.theme
+    local lt = _lum(a) > 0.62          -- pale accent needs dark text on top
+
+    t.accent            = a
+    t.accent_hovered    = _shade(a,  0.10)
+    t.accent_dim        = _shade(a, -0.25)
+    t.accent_text       = lt and {0, 0, 0, 1} or {1, 1, 1, 1}
+    t.check_on          = lt and _shade(a, -0.20) or a
+    t.check_mark        = lt and {1, 1, 1, 1} or {1, 1, 1, 1}
+    t.slider_fill       = a
+    t.slider_grab       = _shade(a, 0.14)
+    t.button_active     = a
+    t.collapse_arrow_on = a
+    t.tab_active        = _shade(a, -0.28)
+    return true
+end
+
+-- Force every text key to one colour (white for dark UIs, black for light).
+function engine.set_text_color(col)
+    local t = engine.theme
+    t.text         = col
+    t.text_dim     = col
+    t.text_hovered = col
+    t.title_text   = col
+    t.tooltip_text = col
+end
+
+-- One-call theme construction:
+--   engine.build_theme{ base = "light", accent = "orange", mono_text = true }
+function engine.build_theme(cfg)
+    cfg = cfg or {}
+    local base = cfg.base or "dark"
+
+    engine.theme = _copy(DARK)
+    if base ~= "dark" then engine.set_theme(base) end
+
+    if cfg.accent then engine.set_accent(cfg.accent) end
+
+    if cfg.mono_text ~= false then
+        engine.set_text_color(base == "light" and {0, 0, 0, 1} or {1, 1, 1, 1})
+    end
+    if cfg.text then engine.set_text_color(cfg.text) end
+    if cfg.overrides then engine.set_theme(cfg.overrides) end
+
+    return engine.theme
+end
+
+--=============================================================================
+--  STATE
+--=============================================================================
+
+local _S = {
+    windows        = {},
+    window_order   = {},
+    pending        = {},     -- set_pos/set_open before a window exists
+    focused_id     = nil,
+    dragging_id    = nil,
+    drag_off_x     = 0,
+    drag_off_y     = 0,
+    resizing_id    = nil,
+    resize_mx      = 0,
+    resize_my      = 0,
+    resize_w       = 0,
+    resize_h       = 0,
+    scrolling_id   = nil,
+    scroll_off     = 0,
+    mx             = 0,
+    my             = 0,
+    lmb            = false,
+    prev_lmb       = false,
+    clicked        = false,
+    released       = false,
+    click_used     = false,  -- a widget consumed this frame's click
+    binds          = {},
+    cur_win        = nil,
+    cur_opts       = nil,
+    cursor_y       = 0,
+    items          = {},
+    values         = {},
+    images         = {},
+    overlay        = {},     -- tooltips, drawn above every window
+    last_hovered   = false,
+    row            = { active = false },
+}
+
+local function _in_rect(px, py, rx, ry, rw, rh)
+    return px >= rx and px <= rx + rw and py >= ry and py <= ry + rh
+end
+
+local function _get(id, default)
+    if _S.values[id] == nil then _S.values[id] = default end
+    return _S.values[id]
+end
+
+local function _set(id, v) _S.values[id] = v end
+
+function engine.get(id)          return _S.values[id] end
+function engine.set(id, v)       _S.values[id] = v end
+function engine.get_or(id, dflt)
+    local v = _S.values[id]
+    if v == nil then return dflt end
+    return v
+end
+
+function engine.reset_values() _S.values = {} end
+
+--=============================================================================
+--  WINDOW ACCESSORS  (safe before the window exists)
+--=============================================================================
+
+local function _pend(id)
+    _S.pending[id] = _S.pending[id] or {}
+    return _S.pending[id]
+end
+
+function engine.set_pos(id, x, y)
+    local w = _S.windows[id]
+    if w then w.x, w.y = x, y else local p = _pend(id); p.x, p.y = x, y end
+end
+
+function engine.set_size(id, w_, max_h)
+    local w = _S.windows[id]
+    if w then
+        w.w = w_ or w.w
+        w.max_h = max_h or w.max_h
+    else
+        local p = _pend(id); p.w, p.max_h = w_, max_h
+    end
+end
+
+function engine.set_open(id, b)
+    local w = _S.windows[id]
+    if w then w.open = b else _pend(id).open = b end
+end
+
+function engine.is_open(id)
+    local w = _S.windows[id]
+    if w then return w.open end
+    local p = _S.pending[id]
+    if p and p.open ~= nil then return p.open end
+    return false
+end
+
+function engine.exists(id) return _S.windows[id] ~= nil end
+
+function engine.toggle(id) engine.set_open(id, not engine.is_open(id)) end
+
+function engine.get_pos(id)
+    local w = _S.windows[id]
+    if w then return w.x, w.y end
+    local p = _S.pending[id]
+    if p then return p.x, p.y end
+end
+
+function engine.get_rect(id)
+    local w = _S.windows[id]
+    if not w then return nil end
+    return w.x, w.y, w.w, w.h
+end
+
+function engine.focus(id)
+    if _S.focused_id == id then return end
+    _S.focused_id = id
+    for i, wid in ipairs(_S.window_order) do
+        if wid == id then
+            table.remove(_S.window_order, i)
+            table.insert(_S.window_order, id)
+            return
+        end
+    end
+end
+
+function engine.bind(window_id, vk)
+    _S.binds[window_id] = { vk = vk, prev = false }
+end
+
+function engine.unbind(window_id) _S.binds[window_id] = nil end
+
+function engine.add_scroll(id, delta)
+    local win = _S.windows[id]
+    if not win or win.collapsed then return end
+    local max_scroll = math.max(0, (win.content_h or 0) - win.max_h)
+    win.scroll_y = math.max(0, math.min(max_scroll, win.scroll_y - delta * 20))
+end
+
+--=============================================================================
+--  MOUSE / FRAME STATE
+--=============================================================================
+
+function engine.mouse()          return _S.mx, _S.my end
+function engine.mouse_down()     return _S.lmb end
+function engine.mouse_clicked()  return _S.clicked and not _S.click_used end
+function engine.click_consumed() return _S.click_used end
+function engine.consume_click()  _S.click_used = true end
+
+-- True when the cursor sits over any open window. Useful for hand-drawn
+-- panels that need to avoid fighting the library for the same click.
+function engine.mouse_over_ui()
+    for _, id in ipairs(_S.window_order) do
+        local w = _S.windows[id]
+        if w and w.open and _in_rect(_S.mx, _S.my, w.x, w.y, w.w, w.h) then
+            return true, id
+        end
+    end
+    return false
+end
+
+function engine.new_frame()
+    _S.mx, _S.my = _read_mouse()
+    _S.prev_lmb  = _S.lmb
+    _S.lmb       = input.is_key_down(0x01)
+    _S.clicked   = _S.lmb and not _S.prev_lmb
+    _S.released  = not _S.lmb and _S.prev_lmb
+    _S.click_used = false
+    _S.overlay    = {}
+
+    for id, bind in pairs(_S.binds) do
+        local held = input.is_key_down(bind.vk)
+        if held and not bind.prev then engine.toggle(id) end
+        bind.prev = held
+    end
+
+    if _S.dragging_id then
+        local win = _S.windows[_S.dragging_id]
+        if win and _S.lmb then
+            win.x = _S.mx - _S.drag_off_x
+            win.y = _S.my - _S.drag_off_y
+        else
+            _S.dragging_id = nil
+        end
+    end
+
+    if _S.resizing_id then
+        local win = _S.windows[_S.resizing_id]
+        if win and _S.lmb then
+            win.w     = math.max(win.min_w, _S.resize_w + (_S.mx - _S.resize_mx))
+            win.max_h = math.max(win.min_h, _S.resize_h + (_S.my - _S.resize_my))
+        else
+            _S.resizing_id = nil
+        end
+    end
+
+    if _S.scrolling_id then
+        local win = _S.windows[_S.scrolling_id]
+        if win and _S.lmb then
+            local t         = engine.theme
+            local content_h = win.content_h or 0
+            local viewport  = win.max_h
+            if content_h > viewport then
+                local title_h    = win.no_title and 0 or t.title_height
+                local track_top  = win.y + title_h + t.inner_padding + 2
+                local track_h    = math.max(1, viewport - t.inner_padding)
+                local thumb_h    = math.max(20, track_h * (viewport / content_h))
+                local max_travel = track_h - thumb_h
+                local rel        = (_S.my - _S.scroll_off) - track_top
+                local frac       = math.max(0, math.min(1, rel / math.max(1, max_travel)))
+                win.scroll_y     = frac * (content_h - viewport)
+            end
+        else
+            _S.scrolling_id = nil
+        end
+    end
+end
+
+--=============================================================================
+--  LAYOUT
+--=============================================================================
+
+local function _sb_reserve(opts)
+    local t = engine.theme
+    return (opts and opts.no_scroll) and 0 or (t.scrollbar_w + 4)
+end
+
+local function _content_width()
+    local win = _S.cur_win
+    if not win then return 0 end
+    local t = engine.theme
+    return math.max(0, win.w - t.inner_padding * 2 - _sb_reserve(_S.cur_opts))
+end
+
+engine.content_width = _content_width
+
+local function _alloc(h)
+    local t   = engine.theme
+    local win = _S.cur_win
+    if not win then return 0, 0, 0, h end
+
+    local full_w = _content_width()
+    local row    = _S.row
+
+    if row.active then
+        if not row.line_h then row.line_h = h end
+        local col  = row.index % row.cols
+        local line = math.floor(row.index / row.cols)
+        local cell = (full_w - (row.cols - 1) * row.spacing) / row.cols
+        local ix   = win.x + t.inner_padding + col * (cell + row.spacing)
+        local iy   = row.y + line * (row.line_h + row.spacing)
+        row.index  = row.index + 1
+        row.lines  = line + 1
+        return ix, iy, cell, h
+    end
+
+    local ix = win.x + t.inner_padding
+    local iy = _S.cursor_y
+    _S.cursor_y = _S.cursor_y + h + t.item_spacing
+    return ix, iy, full_w, h
+end
+
+local function _push(ay, ah, fn)
+    table.insert(_S.items, { ay = ay, ah = ah, fn = fn })
+end
+
+-- Split the next `cols` widgets across one horizontal line.
+-- All cells share the height of the first widget allocated.
+function engine.begin_row(cols, opts)
+    opts = opts or {}
+    _S.row = {
+        active  = true,
+        cols    = math.max(1, math.floor(cols or 2)),
+        index   = 0,
+        lines   = 0,
+        line_h  = opts.height,
+        spacing = opts.spacing or engine.theme.item_spacing,
+        y       = _S.cursor_y,
+    }
+end
+
+function engine.end_row()
+    local row = _S.row
+    if not row.active then return end
+    local h = (row.line_h or 0)
+    local lines = math.max(1, row.lines)
+    _S.cursor_y = row.y + lines * h + math.max(0, lines - 1) * row.spacing
+                  + engine.theme.item_spacing
+    _S.row = { active = false }
+end
+
+-- Reserve vertical space and hand back the exact rect at draw time.
+-- fn(x, y, w, h) runs inside the window's clipped draw list.
+function engine.canvas(height, fn)
+    local x, y, w = _alloc(height)
+    local cx, cy, cw, ch = x, y, w, height
+    _push(y, height, function() fn(cx, cy, cw, ch) end)
+    return x, y, w, height
+end
+
+function engine.spacing(amount)
+    _S.cursor_y = _S.cursor_y + (amount or 6)
+end
+
+function engine.cursor_y() return _S.cursor_y end
+
+function engine.separator()
+    local t = engine.theme
+    local x, y, w = _alloc(1)
+    _S.cursor_y = _S.cursor_y + 3
+    _push(y, 4, function()
+        draw.line(x, y, x + w, y, t.separator_color)
+    end)
+end
+
+--=============================================================================
+--  WINDOWS
+--=============================================================================
+
+function engine.begin_window(id, title, x, y, w, options)
+    options = options or {}
+
+    if not _S.windows[id] then
+        local p = _S.pending[id] or {}
+
+        -- `(p.open ~= nil) and p.open or true` collapses a pending false
+        -- back to true, so the default is resolved explicitly.
+        local start_open = true
+        if p.open ~= nil then start_open = p.open end
+
+        _S.windows[id] = {
+            id        = id,
+            x         = p.x or x or 120,
+            y         = p.y or y or 120,
+            w         = p.w or w or 230,
+            h         = 0,
+            title     = title or id,
+            open      = start_open,
+            collapsed = false,
+            max_h     = p.max_h or options.max_height or 400,
+            min_w     = options.min_width  or 120,
+            min_h     = options.min_height or 60,
+            scroll_y  = 0,
+            content_h = 0,
+            draw_list = {},
+        }
+        _S.pending[id] = nil
+        table.insert(_S.window_order, id)
+    end
+
+    local win = _S.windows[id]
+    if title              then win.title = title end
+    if options.max_height then win.max_h = options.max_height end
+    if options.min_width  then win.min_w = options.min_width  end
+    if options.min_height then win.min_h = options.min_height end
+    win.no_title = options.no_title == true
+
+    local t     = engine.theme
+    local title_h = win.no_title and 0 or t.title_height
+
+    _S.cur_win  = win
+    _S.cur_opts = options
+    _S.cursor_y = win.y + title_h + t.inner_padding - win.scroll_y
+    _S.items    = {}
+    _S.row      = { active = false }
+
+    return win.open
+end
+
+function engine.end_window()
+    local win  = _S.cur_win
+    local opts = _S.cur_opts or {}
+
+    local items_snap = _S.items
+    _S.items    = {}
+    _S.cur_win  = nil
+    _S.cur_opts = nil
+    _S.row      = { active = false }
+
+    if not win then return end
+
+    local t       = engine.theme
+    local pad     = t.inner_padding
+    local id      = win.id
+    local title_h = win.no_title and 0 or t.title_height
+
+    local raw_content_h = math.max(0,
+        (_S.cursor_y + win.scroll_y) - (win.y + title_h + pad))
+    win.content_h = raw_content_h
+
+    local max_scroll = math.max(0, raw_content_h - win.max_h)
+    win.scroll_y     = math.max(0, math.min(win.scroll_y, max_scroll))
+
+    local body_h = win.collapsed and 0 or math.min(raw_content_h, win.max_h)
+    win.h = body_h + title_h + pad * 2
+
+    if win.open then
+        local wx, wy, ww, wh = win.x, win.y, win.w, win.h
+
+        -- input for windows stacked above this one wins
+        local blocked = false
+        local past = false
+        for _, wid in ipairs(_S.window_order) do
+            if wid == id then past = true
+            elseif past then
+                local o = _S.windows[wid]
+                if o and o.open and _in_rect(_S.mx, _S.my, o.x, o.y, o.w, o.h) then
+                    blocked = true break
+                end
+            end
+        end
+
+        if _S.clicked and not blocked and _in_rect(_S.mx, _S.my, wx, wy, ww, wh) then
+            engine.focus(id)
+        end
+
+        -- close button: title bar, or top-right corner on headerless windows
+        local close_x, close_y, cs = nil, nil, 12
+        if not opts.no_close then
+            close_x = wx + ww - cs - 6
+            close_y = win.no_title and (wy + 6)
+                      or (wy + math.floor((t.title_height - cs) * 0.5))
+            if not blocked and _S.clicked
+               and _in_rect(_S.mx, _S.my, close_x - 3, close_y - 3, cs + 6, cs + 6) then
+                win.open = false
+                _S.click_used = true
+            end
+        end
+
+        if not opts.no_collapse and not win.no_title and not blocked then
+            if _in_rect(_S.mx, _S.my, wx, wy, 22, t.title_height) and _S.clicked then
+                win.collapsed = not win.collapsed
+                win.scroll_y  = 0
+                _S.click_used = true
+                engine.focus(id)
+            end
+        end
+
+        -- drag: title bar by default, whole window when headerless or opted in.
+        -- Widgets run before end_window, so a consumed click means the press
+        -- landed on a control and must not start a drag.
+        if not opts.no_drag and not _S.dragging_id
+           and not _S.resizing_id and not blocked and not _S.click_used then
+            local drag_x, drag_y, drag_w, drag_h
+
+            if win.no_title or opts.drag_anywhere then
+                drag_x, drag_y, drag_w, drag_h = wx, wy, ww, wh
+            else
+                local left_off  = opts.no_collapse and 0 or 22
+                local right_off = opts.no_close    and 0 or 22
+                drag_x, drag_y = wx + left_off, wy
+                drag_w, drag_h = ww - left_off - right_off, t.title_height
+            end
+
+            local on_close = close_x
+                and _in_rect(_S.mx, _S.my, close_x - 3, close_y - 3, cs + 6, cs + 6)
+
+            if not on_close and _in_rect(_S.mx, _S.my, drag_x, drag_y, drag_w, drag_h)
+               and _S.clicked then
+                _S.dragging_id = id
+                _S.drag_off_x  = _S.mx - wx
+                _S.drag_off_y  = _S.my - wy
+                _S.click_used  = true
+                engine.focus(id)
+            end
+        end
+
+        if not opts.no_resize and not win.collapsed and not _S.resizing_id
+           and not _S.dragging_id and not blocked then
+            local rs = t.resize_size
+            if _in_rect(_S.mx, _S.my, wx + ww - rs, wy + wh - rs, rs, rs) and _S.clicked then
+                _S.resizing_id = id
+                _S.resize_mx, _S.resize_my = _S.mx, _S.my
+                _S.resize_w,  _S.resize_h  = ww, win.max_h
+                _S.click_used = true
+                engine.focus(id)
+            end
+        end
+
+        if not opts.no_scroll and not win.collapsed
+           and not _S.scrolling_id and not blocked then
+            local content_h, viewport = win.content_h, win.max_h
+            if content_h > viewport then
+                local sb_w      = t.scrollbar_w
+                local sb_x      = wx + ww - sb_w - 3
+                local track_top = wy + title_h + pad + 2
+                local track_h   = math.max(1, body_h - pad)
+                local thumb_h   = math.max(20, track_h * (viewport / content_h))
+                local frac      = win.scroll_y / math.max(1, content_h - viewport)
+                local thumb_y   = track_top + frac * (track_h - thumb_h)
+
+                if _in_rect(_S.mx, _S.my, sb_x - 2, track_top, sb_w + 4, track_h)
+                   and _S.clicked then
+                    if _in_rect(_S.mx, _S.my, sb_x - 2, thumb_y, sb_w + 4, thumb_h) then
+                        _S.scrolling_id = id
+                        _S.scroll_off   = _S.my - thumb_y
+                    else
+                        local rel = _S.my - track_top
+                        win.scroll_y = math.max(0, math.min(1,
+                            rel / math.max(1, track_h - thumb_h))) * (content_h - viewport)
+                    end
+                    _S.click_used = true
+                    engine.focus(id)
+                end
+            end
+        end
+    end
+
+    win.draw_list = {}
+    local dl = win.draw_list
+    if not win.open then return end
+
+    local wx, wy, ww, wh = win.x, win.y, win.w, win.h
+    local no_title = win.no_title
+
+    table.insert(dl, function()
+        if not opts.no_shadow then
+            draw.rect_filled(wx + 3, wy + 3, ww, wh, t.window_shadow, t.window_rounding)
+        end
+        draw.rect_filled(wx, wy, ww, wh, t.window_bg, t.window_rounding)
+        draw.rect(wx, wy, ww, wh, t.window_border, t.window_rounding, 1)
+        if not no_title then
+            draw.rect_filled(wx, wy, ww, t.title_height, t.title_bg, t.window_rounding)
+            draw.line(wx + 1, wy + t.title_height, wx + ww - 1,
+                      wy + t.title_height, t.accent)
+        end
+    end)
+
+    if not no_title then
+        if not opts.no_collapse then
+            local ax  = wx + 8
+            local acy = wy + math.floor(t.title_height * 0.5)
+            local col = win.collapsed and t.collapse_arrow_on or t.collapse_arrow
+            local cl  = win.collapsed
+            table.insert(dl, function()
+                if cl then
+                    draw.line(ax,     acy - 4, ax + 6, acy,     col, 1.5)
+                    draw.line(ax + 6, acy,     ax,     acy + 4, col, 1.5)
+                    draw.line(ax,     acy - 4, ax,     acy + 4, col, 1.2)
+                else
+                    draw.line(ax,     acy - 3, ax + 8, acy - 3, col, 1.5)
+                    draw.line(ax,     acy - 3, ax + 4, acy + 3, col, 1.5)
+                    draw.line(ax + 8, acy - 3, ax + 4, acy + 3, col, 1.5)
+                end
+            end)
+        end
+
+        local tx_off = opts.no_collapse and pad or (pad + 16)
+        local _, tth = draw.get_text_size(win.title, t.title_font_size)
+        local ttx    = wx + tx_off
+        local tty    = wy + math.floor((t.title_height - tth) * 0.5)
+        local tcopy  = win.title
+        table.insert(dl, function()
+            draw.text(ttx, tty, tcopy, t.title_text, t.title_font_size)
+        end)
+    end
+
+    if not opts.no_close then
+        local cs = 12
+        local cx = wx + ww - cs - 6
+        local cy = no_title and (wy + 6) or (wy + math.floor((t.title_height - cs) * 0.5))
+        local hov = _in_rect(_S.mx, _S.my, cx - 3, cy - 3, cs + 6, cs + 6)
+        table.insert(dl, function()
+            if hov then
+                draw.rect_filled(cx - 3, cy - 3, cs + 6, cs + 6, t.close_bg_hovered, 3)
+            end
+            local col = hov and t.close_hovered or t.close_color
+            draw.line(cx,      cy,      cx + cs, cy + cs, col, 1.5)
+            draw.line(cx + cs, cy,      cx,      cy + cs, col, 1.5)
+        end)
+    end
+
+    if not win.collapsed then
+        local title_h  = no_title and 0 or t.title_height
+        local clip_top = wy + title_h + pad
+        local clip_bot = wy + wh - pad
+
+        for _, item in ipairs(items_snap) do
+            if item.ay >= clip_top and item.ay + item.ah <= clip_bot then
+                table.insert(dl, item.fn)
+            end
+        end
+
+        if not opts.no_scroll then
+            local content_h, viewport = win.content_h, win.max_h
+            if content_h > viewport then
+                local sb_w      = t.scrollbar_w
+                local sb_x      = wx + ww - sb_w - 3
+                local track_top = wy + title_h + pad + 2
+                local track_h   = math.max(1, body_h - pad)
+                local thumb_h   = math.max(20, track_h * (viewport / content_h))
+                local frac      = win.scroll_y / math.max(1, content_h - viewport)
+                local thumb_y   = track_top + frac * (track_h - thumb_h)
+                local hov       = _in_rect(_S.mx, _S.my, sb_x - 2, thumb_y, sb_w + 4, thumb_h)
+                local col       = (_S.scrolling_id == id or hov)
+                                  and t.scrollbar_hov or t.scrollbar_grab
+                table.insert(dl, function()
+                    draw.rect_filled(sb_x, track_top, sb_w, track_h, t.scrollbar_bg, sb_w)
+                    draw.rect_filled(sb_x, thumb_y,  sb_w, thumb_h, col,             sb_w)
+                end)
+            end
+        end
+
+        if not opts.no_resize then
+            local rs   = t.resize_size
+            local rhx  = wx + ww - rs
+            local rhy  = wy + wh - rs
+            local hov  = _in_rect(_S.mx, _S.my, rhx, rhy, rs, rs)
+            local col  = (hov or _S.resizing_id == id) and t.resize_col_hov or t.resize_col
+            table.insert(dl, function()
+                for i = 1, 3 do
+                    local o = i * 3 + 1
+                    draw.line(rhx + rs - o, rhy + rs, rhx + rs, rhy + rs - o, col, 1)
+                end
+            end)
+        end
+    end
+end
+
+function engine.render()
+    for _, id in ipairs(_S.window_order) do
+        local win = _S.windows[id]
+        if win and win.open and win.draw_list then
+            for _, fn in ipairs(win.draw_list) do fn() end
+        end
+    end
+    for _, fn in ipairs(_S.overlay) do fn() end
+    _S.overlay = {}
+end
+
+--=============================================================================
+--  TEXT
+--=============================================================================
+
+local function _hovered_alloc(x, y, w, h)
+    local win = _S.cur_win
+    if not win then return false end
+    for _, wid in ipairs(_S.window_order) do
+        if wid ~= win.id then
+            local o = _S.windows[wid]
+            if o and o.open then
+                local past = false
+                for _, q in ipairs(_S.window_order) do
+                    if q == win.id then past = true
+                    elseif past and q == wid then
+                        if _in_rect(_S.mx, _S.my, o.x, o.y, o.w, o.h) then return false end
+                    end
+                end
+            end
+        end
+    end
+    return _in_rect(_S.mx, _S.my, x, y, w, h)
+end
+
+-- engine.label("text")
+-- engine.label("text", {color=..., size=..., align="center"|"right", bold=true})
+function engine.label(text, opts)
+    local t = engine.theme
+    if type(opts) == "table" and opts[1] then opts = { color = opts } end
+    opts = opts or {}
+
+    local size  = opts.size  or t.font_size
+    local color = opts.color or t.text
+    local tw, th = draw.get_text_size(text, size)
+    local x, y, w = _alloc(th + 2)
+
+    local tx = x
+    if opts.align == "center" then tx = x + (w - tw) * 0.5
+    elseif opts.align == "right" then tx = x + w - tw end
+
+    local bold = opts.bold
+    _push(y, th + 2, function()
+        draw.text(tx, y, text, color, size)
+        if bold then draw.text(tx + 0.8, y, text, color, size) end
+    end)
+end
+
+-- Mixed-colour single line. draw.text has no weight flag, so bold segments
+-- are stamped twice with a sub-pixel offset.
+-- segments = { {text="Welcome ", color=...}, {text="8", bold=true}, ... }
+function engine.text_rich(segments, opts)
+    local t = engine.theme
+    opts = opts or {}
+    local size  = opts.size  or t.font_size
+    local base  = opts.color or t.text
+
+    local total, widths, height = 0, {}, 0
+    for i, s in ipairs(segments) do
+        local sw, sh = draw.get_text_size(s.text, s.size or size)
+        if s.bold then sw = sw + 0.8 end
+        widths[i] = sw
+        total = total + sw
+        if sh > height then height = sh end
+    end
+
+    local x, y, w = _alloc(height + 2)
+    local sx = x
+    if opts.align == "center" then sx = x + (w - total) * 0.5
+    elseif opts.align == "right" then sx = x + w - total end
+
+    _push(y, height + 2, function()
+        local cx = sx
+        for i, s in ipairs(segments) do
+            local col = s.color or base
+            local ssz = s.size or size
+            draw.text(cx, y, s.text, col, ssz)
+            if s.bold then draw.text(cx + 0.8, y, s.text, col, ssz) end
+            cx = cx + widths[i]
+        end
+    end)
+end
+
+function engine.measure(text, size)
+    return draw.get_text_size(text, size or engine.theme.font_size)
+end
+
+-- Call immediately after a widget to attach a tooltip to it.
+function engine.tooltip(text)
+    if not _S.last_hovered then return end
+    local t = engine.theme
+    local tw, th = draw.get_text_size(text, t.font_size)
+    local px, py = _S.mx + 14, _S.my + 16
+    table.insert(_S.overlay, function()
+        draw.rect_filled(px, py, tw + 12, th + 8, t.tooltip_bg, t.widget_rounding)
+        draw.rect(px, py, tw + 12, th + 8, t.tooltip_border, t.widget_rounding, 1)
+        draw.text(px + 6, py + 4, text, t.tooltip_text, t.font_size)
+    end)
+end
+
+--=============================================================================
+--  WIDGETS
+--=============================================================================
+
+function engine.checkbox(id, label, default)
+    local t   = engine.theme
+    local val = _get(id, default)
+    local cs  = t.check_size
+    local _, fh = draw.get_text_size(label, t.font_size)
+    local h   = math.max(cs, fh)
+    local x, y, w = _alloc(h + 2)
+
+    local hov = _hovered_alloc(x, y, w, h)
+    _S.last_hovered = hov
+    if hov and _S.clicked and not _S.click_used then
+        val = not val
+        _set(id, val)
+        _S.click_used = true
+    end
+
+    local cv = val
+    _push(y, h + 2, function()
+        local by = y + math.floor((h - cs) * 0.5)
+        local bg = cv and t.check_on or (hov and t.widget_hovered or t.widget_bg)
+        draw.rect_filled(x, by, cs, cs, bg, t.widget_rounding)
+        draw.rect(x, by, cs, cs, t.window_border, t.widget_rounding, 1)
+        if cv then
+            local ox = x + 3
+            local oy = by + math.floor(cs * 0.5) - 1
+            draw.line(ox,     oy + 2, ox + 3, oy + 5, t.check_mark, 1.5)
+            draw.line(ox + 3, oy + 5, ox + 9, oy - 2, t.check_mark, 1.5)
+        end
+        local _, th2 = draw.get_text_size(label, t.font_size)
+        draw.text(x + cs + 7, y + math.floor((h - th2) * 0.5),
+                  label, hov and t.text_hovered or t.text, t.font_size)
+    end)
+    return val
+end
+
+local function _slider(id, label, min_v, max_v, default, fmt, is_int)
+    local t   = engine.theme
+    local val = _get(id, default)
+    local sh  = t.widget_height
+    local _, lh = draw.get_text_size(label, t.font_size)
+    local show_label = label ~= nil and label ~= ""
+    local label_h = show_label and (lh + t.item_spacing) or 0
+    local total_h = label_h + sh
+    local x, y, w = _alloc(total_h)
+    local sy = y + label_h
+
+    local hov = _hovered_alloc(x, sy, w, sh)
+    _S.last_hovered = hov
+    if hov and _S.lmb then
+        local frac = math.max(0, math.min(1, (_S.mx - x) / w))
+        if is_int then
+            val = math.max(min_v, math.min(max_v,
+                  math.floor(min_v + frac * (max_v - min_v) + 0.5)))
+        else
+            val = math.floor((min_v + frac * (max_v - min_v)) * 1000 + 0.5) / 1000
+            val = math.max(min_v, math.min(max_v, val))
+        end
+        _set(id, val)
+        _S.click_used = true
+    end
+
+    local cv = val
+    _push(y, total_h, function()
+        if show_label then
+            draw.text(x, y, label, t.text, t.font_size)
+            local vs  = is_int and tostring(cv) or string.format(fmt, cv)
+            local vtw = draw.get_text_size(vs, t.font_size)
+            draw.text(x + w - vtw, y, vs, t.text_dim, t.font_size)
+        end
+        draw.rect_filled(x, sy, w, sh, t.slider_track, t.widget_rounding)
+        draw.rect(x, sy, w, sh, t.window_border, t.widget_rounding, 1)
+        local r = (cv - min_v) / math.max(is_int and 1 or 0.000001, max_v - min_v)
+        local grab_x = math.max(x, math.min(x + w - sh, x + r * w - sh * 0.5))
+        draw.rect_filled(x, sy, math.max(0, grab_x - x + sh * 0.5), sh,
+                         t.slider_fill, t.widget_rounding)
+        draw.rect_filled(grab_x, sy, sh, sh, t.slider_grab, t.widget_rounding)
+    end)
+    return val
+end
+
+function engine.slider_int(id, label, min_v, max_v, default)
+    return _slider(id, label, min_v, max_v, default, "%d", true)
+end
+
+function engine.slider_float(id, label, min_v, max_v, default, fmt)
+    return _slider(id, label, min_v, max_v, default, fmt or "%.2f", false)
+end
+
+function engine.button(id, label, opts)
+    local t = engine.theme
+    opts = opts or {}
+    local _, th = draw.get_text_size(label, t.font_size)
+    local bh = opts.height or (th + t.widget_padding * 2)
+    local x, y, w = _alloc(bh)
+
+    local hov = _hovered_alloc(x, y, w, bh)
+    _S.last_hovered = hov
+    local clicked = hov and _S.clicked and not _S.click_used
+    if clicked then _S.click_used = true end
+    local pressed = hov and _S.lmb
+
+    local active = opts.active
+    _push(y, bh, function()
+        local bg
+        if active then bg = t.button_active
+        elseif pressed then bg = t.button_active
+        elseif hov then bg = t.button_hovered
+        else bg = opts.bg or t.button_normal end
+
+        draw.rect_filled(x, y, w, bh, bg, opts.rounding or t.widget_rounding)
+        draw.rect(x, y, w, bh, opts.border or t.window_border,
+                  opts.rounding or t.widget_rounding, 1)
+        if not pressed and not active then
+            draw.line(x + 2, y + 1, x + w - 2, y + 1, {1, 1, 1, 0.06}, 1)
+        end
+        local tw2, th2 = draw.get_text_size(label, t.font_size)
+        local col = (active or pressed) and t.accent_text
+                    or (hov and t.text_hovered or t.text)
+        draw.text(x + math.floor((w - tw2) * 0.5),
+                  y + math.floor((bh - th2) * 0.5),
+                  label, col, t.font_size)
+    end)
+    return clicked
+end
+
+-- Row of buttons; returns the index clicked, or nil.
+function engine.button_row(id, labels, opts)
+    opts = opts or {}
+    local hit
+    engine.begin_row(opts.columns or #labels, { height = opts.height, spacing = opts.spacing })
+    for i, lbl in ipairs(labels) do
+        if engine.button(id .. "__" .. i, lbl, {
+            height = opts.height,
+            active = opts.active == i,
+        }) then hit = i end
+    end
+    engine.end_row()
+    return hit
+end
+
+function engine.combo(id, label, items, default)
+    local t   = engine.theme
+    local val = _get(id, default or 1)
+    local sh  = t.widget_height
+    local _, lh = draw.get_text_size(label or "", t.font_size)
+    local show_label = label ~= nil and label ~= ""
+    local label_h = show_label and (lh + t.item_spacing) or 0
+    local total_h = label_h + sh
+    local x, y, w = _alloc(total_h)
+    local n = #items
+
+    local open_id = id .. "__open"
+    local is_open = _get(open_id, false)
+    local dy      = y + label_h
+    local drop_y  = dy + sh
+
+    local hov_box = _hovered_alloc(x, dy, w, sh)
+    _S.last_hovered = hov_box
+
+    if hov_box and _S.clicked and not _S.click_used then
+        is_open = not is_open
+        _set(open_id, is_open)
+        _S.click_used = true
+    end
+
+    if is_open then
+        _S.cursor_y = _S.cursor_y + n * (sh + 1)
+        for i = 1, n do
+            local iy = drop_y + (i - 1) * (sh + 1)
+            if _in_rect(_S.mx, _S.my, x, iy, w, sh) and _S.clicked and not _S.click_used then
+                val = i
+                is_open = false
+                _set(id, val)
+                _set(open_id, false)
+                _S.click_used = true
+            end
+        end
+        if _S.clicked and not hov_box
+           and not _in_rect(_S.mx, _S.my, x, drop_y, w, n * (sh + 1)) then
+            is_open = false
+            _set(open_id, false)
+        end
+    end
+
+    local cv, cio = val, is_open
+    _push(y, total_h + (is_open and n * (sh + 1) or 0), function()
+        if show_label then draw.text(x, y, label, t.text, t.font_size) end
+        draw.rect_filled(x, dy, w, sh,
+                         hov_box and t.widget_hovered or t.widget_bg, t.widget_rounding)
+        draw.rect(x, dy, w, sh, t.window_border, t.widget_rounding, 1)
+        local sel = items[cv] or "?"
+        local _, sth = draw.get_text_size(sel, t.font_size)
+        draw.text(x + 5, dy + math.floor((sh - sth) * 0.5), sel, t.text, t.font_size)
+
+        local ax, ay = x + w - 14, dy + math.floor(sh * 0.5)
+        if cio then
+            draw.line(ax, ay + 3, ax + 5, ay - 2, t.text_dim, 1.2)
+            draw.line(ax + 5, ay - 2, ax + 10, ay + 3, t.text_dim, 1.2)
+        else
+            draw.line(ax, ay - 3, ax + 5, ay + 2, t.text_dim, 1.2)
+            draw.line(ax + 5, ay + 2, ax + 10, ay - 3, t.text_dim, 1.2)
+        end
+
+        if cio then
+            draw.rect_filled(x, drop_y, w, n * (sh + 1) + 2, t.popup_bg, t.widget_rounding)
+            draw.rect(x, drop_y, w, n * (sh + 1) + 2, t.popup_border, t.widget_rounding, 1)
+            for i = 1, n do
+                local iy  = drop_y + (i - 1) * (sh + 1)
+                local ihm = _in_rect(_S.mx, _S.my, x, iy, w, sh)
+                local ibg = (i == cv) and t.accent_dim or (ihm and t.widget_hovered or nil)
+                if ibg then draw.rect_filled(x + 1, iy, w - 2, sh, ibg, 0) end
+                local _, ith = draw.get_text_size(items[i], t.font_size)
+                draw.text(x + 5, iy + math.floor((sh - ith) * 0.5),
+                          items[i], (i == cv or ihm) and t.text_hovered or t.text,
+                          t.font_size)
+            end
+        end
+    end)
+    return val
+end
+
+function engine.multi_combo(id, label, items, default)
+    local t = engine.theme
+    local n = #items
+    local val = _get(id, nil)
+    if val == nil then
+        local init = {}
+        for i = 1, n do
+            init[i] = (type(default) == "table") and (default[i] == true) or false
+        end
+        _set(id, init)
+        val = init
+    end
+    for i = 1, n do if val[i] == nil then val[i] = false end end
+
+    local sh = t.widget_height
+    local _, lh = draw.get_text_size(label or "", t.font_size)
+    local show_label = label ~= nil and label ~= ""
+    local label_h = show_label and (lh + t.item_spacing) or 0
+    local total_h = label_h + sh
+    local x, y, w = _alloc(total_h)
+
+    local open_id = id .. "__open"
+    local is_open = _get(open_id, false)
+    local dy      = y + label_h
+    local drop_y  = dy + sh
+
+    local hov_box = _hovered_alloc(x, dy, w, sh)
+    _S.last_hovered = hov_box
+
+    if hov_box and _S.clicked and not _S.click_used then
+        is_open = not is_open
+        _set(open_id, is_open)
+        _S.click_used = true
+    end
+
+    if is_open then
+        _S.cursor_y = _S.cursor_y + n * (sh + 1)
+        for i = 1, n do
+            local iy = drop_y + (i - 1) * (sh + 1)
+            if _in_rect(_S.mx, _S.my, x, iy, w, sh) and _S.clicked and not _S.click_used then
+                val[i] = not val[i]
+                _set(id, val)
+                _S.click_used = true
+            end
+        end
+        if _S.clicked and not hov_box
+           and not _in_rect(_S.mx, _S.my, x, drop_y, w, n * (sh + 1)) then
+            is_open = false
+            _set(open_id, false)
+        end
+    end
+
+    local names = {}
+    for i = 1, n do if val[i] then table.insert(names, items[i]) end end
+    local display = #names == 0 and "None" or table.concat(names, ", ")
+    local avail = w - 22
+    local cv, cio = val, is_open
+
+    _push(y, total_h + (is_open and n * (sh + 1) or 0), function()
+        if show_label then draw.text(x, y, label, t.text, t.font_size) end
+        draw.rect_filled(x, dy, w, sh,
+                         hov_box and t.widget_hovered or t.widget_bg, t.widget_rounding)
+        draw.rect(x, dy, w, sh, t.window_border, t.widget_rounding, 1)
+
+        local disp = display
+        if draw.get_text_size(disp, t.font_size) > avail then
+            local trimmed = disp
+            while #trimmed > 1 do
+                trimmed = trimmed:sub(1, -2)
+                if draw.get_text_size(trimmed .. "...", t.font_size) <= avail then
+                    disp = trimmed .. "..." break
+                end
+            end
+        end
+        local _, sth = draw.get_text_size(disp, t.font_size)
+        draw.text(x + 5, dy + math.floor((sh - sth) * 0.5), disp, t.text, t.font_size)
+
+        local ax, ay = x + w - 14, dy + math.floor(sh * 0.5)
+        if cio then
+            draw.line(ax, ay + 3, ax + 5, ay - 2, t.text_dim, 1.2)
+            draw.line(ax + 5, ay - 2, ax + 10, ay + 3, t.text_dim, 1.2)
+        else
+            draw.line(ax, ay - 3, ax + 5, ay + 2, t.text_dim, 1.2)
+            draw.line(ax + 5, ay + 2, ax + 10, ay - 3, t.text_dim, 1.2)
+        end
+
+        if cio then
+            local cs = sh - 6
+            draw.rect_filled(x, drop_y, w, n * (sh + 1) + 2, t.popup_bg, t.widget_rounding)
+            draw.rect(x, drop_y, w, n * (sh + 1) + 2, t.popup_border, t.widget_rounding, 1)
+            for i = 1, n do
+                local iy  = drop_y + (i - 1) * (sh + 1)
+                local ihm = _in_rect(_S.mx, _S.my, x, iy, w, sh)
+                if ihm then draw.rect_filled(x + 1, iy, w - 2, sh, t.widget_hovered, 0) end
+                local cbx = x + 5
+                local cby = iy + math.floor((sh - cs) * 0.5)
+                draw.rect_filled(cbx, cby, cs, cs, cv[i] and t.check_on or t.widget_bg, 2)
+                draw.rect(cbx, cby, cs, cs, t.window_border, 2, 1)
+                if cv[i] then
+                    local ox = cbx + 2
+                    local oy = cby + math.floor(cs * 0.5) - 1
+                    draw.line(ox, oy + 2, ox + 2, oy + cs - 3, t.check_mark, 1.5)
+                    draw.line(ox + 2, oy + cs - 3, ox + cs - 1, oy - 1, t.check_mark, 1.5)
+                end
+                local _, ith = draw.get_text_size(items[i], t.font_size)
+                draw.text(cbx + cs + 6, iy + math.floor((sh - ith) * 0.5),
+                          items[i], (cv[i] or ihm) and t.text_hovered or t.text, t.font_size)
+            end
+        end
+    end)
+    return val
+end
+
+local VK_NAMES = {
+    [0x01]="LMB",[0x02]="RMB",[0x04]="MMB",[0x05]="MB4",[0x06]="MB5",
+    [0x08]="Back",[0x09]="Tab",[0x0D]="Enter",[0x10]="Shift",[0x11]="Ctrl",
+    [0x12]="Alt",[0x14]="Caps",[0x1B]="Esc",[0x20]="Space",
+    [0x21]="PgUp",[0x22]="PgDn",[0x23]="End",[0x24]="Home",
+    [0x25]="Left",[0x26]="Up",[0x27]="Right",[0x28]="Down",
+    [0x2D]="Insert",[0x2E]="Delete",
+    [0x70]="F1",[0x71]="F2",[0x72]="F3",[0x73]="F4",[0x74]="F5",[0x75]="F6",
+    [0x76]="F7",[0x77]="F8",[0x78]="F9",[0x79]="F10",[0x7A]="F11",[0x7B]="F12",
+}
+
+function engine.key_name(vk)
+    if vk == 0 then return "[ none ]" end
+    if vk >= 0x41 and vk <= 0x5A then return string.char(vk) end
+    if vk >= 0x30 and vk <= 0x39 then return string.char(vk) end
+    if vk >= 0x60 and vk <= 0x69 then return "Num" .. (vk - 0x60) end
+    return VK_NAMES[vk] or string.format("VK_%02X", vk)
+end
+
+function engine.hotkey(id, label, default)
+    local t   = engine.theme
+    local val = _get(id, default or 0)
+    local wait_id, rel_id = id .. "__waiting", id .. "__release"
+    local waiting       = _get(wait_id, false)
+    local needs_release = _get(rel_id, false)
+
+    local sh = t.widget_height
+    local _, lh = draw.get_text_size(label or "", t.font_size)
+    local show_label = label ~= nil and label ~= ""
+    local label_h = show_label and (lh + t.item_spacing) or 0
+    local total_h = label_h + sh
+    local x, y, w = _alloc(total_h)
+    local by = y + label_h
+
+    local hov = _hovered_alloc(x, by, w, sh)
+    _S.last_hovered = hov
+
+    if hov and _S.clicked and not _S.click_used then
+        waiting, needs_release = true, true
+        _set(wait_id, true)
+        _set(rel_id, true)
+        _S.click_used = true
+    end
+
+    if waiting then
+        if needs_release then
+            if not _S.lmb then
+                needs_release = false
+                _set(rel_id, false)
+            end
+        else
+            local scan = {0x01,0x02,0x04,0x05,0x06,0x08,0x09,0x0D,0x1B,0x10,0x11,0x12,
+                          0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x2D,0x2E}
+            for i = 0x30, 0x39 do scan[#scan + 1] = i end
+            for i = 0x41, 0x5A do scan[#scan + 1] = i end
+            for i = 0x60, 0x69 do scan[#scan + 1] = i end
+            for i = 0x70, 0x7B do scan[#scan + 1] = i end
+            for _, vk in ipairs(scan) do
+                if input.is_key_down(vk) then
+                    val = (vk == 0x1B) and 0 or vk
+                    waiting, needs_release = false, false
+                    _set(id, val); _set(wait_id, false); _set(rel_id, false)
+                    break
+                end
+            end
+        end
+    end
+
+    local cv, cwt = val, waiting
+    _push(y, total_h, function()
+        if show_label then draw.text(x, y, label, t.text, t.font_size) end
+        draw.rect_filled(x, by, w, sh,
+            cwt and t.accent or (hov and t.widget_hovered or t.widget_bg),
+            t.widget_rounding)
+        draw.rect(x, by, w, sh, t.window_border, t.widget_rounding, 1)
+        local ks = cwt and "< press a key >" or engine.key_name(cv)
+        local ktw, kth = draw.get_text_size(ks, t.font_size)
+        draw.text(x + math.floor((w - ktw) * 0.5),
+                  by + math.floor((sh - kth) * 0.5),
+                  ks, cwt and {1, 0.85, 0.2, 1} or t.text_dim, t.font_size)
+    end)
+    return cv
+end
+
+function engine.color_edit(id, label, default)
+    local t = engine.theme
+    local val = _get(id, default or {1, 1, 1, 1})
+    local _, lh = draw.get_text_size(label, t.font_size)
+    local x, y, w = _alloc(lh + 2)
+    local cur = val
+    _push(y, lh + 2, function()
+        draw.text(x, y, label, t.text, t.font_size)
+        draw.rect_filled(x + w - 28, y, 28, lh + 2, cur, t.widget_rounding)
+        draw.rect(x + w - 28, y, 28, lh + 2, t.window_border, t.widget_rounding, 1)
+    end)
+    local r = engine.slider_float(id .. "__r", "R", 0, 1, val[1], "%.2f")
+    local g = engine.slider_float(id .. "__g", "G", 0, 1, val[2], "%.2f")
+    local b = engine.slider_float(id .. "__b", "B", 0, 1, val[3], "%.2f")
+    local a = engine.slider_float(id .. "__a", "A", 0, 1, val[4] or 1, "%.2f")
+    local nv = {r, g, b, a}
+    _set(id, nv)
+    return nv
+end
+
+--=============================================================================
+--  IMAGES
+--=============================================================================
+
+local function _image_entry(source)
+    if source == nil then return nil end
+    if type(source) == "number" then
+        return { source = source, handle = source, external = true }
+    end
+    if type(source) ~= "string" or source == "" then return nil end
+
+    local cached = _S.images[source]
+    if cached then return cached end
+
+    local entry = { source = source, handle = nil, load_error = nil }
+    _S.images[source] = entry
+
+    if not draw or type(draw.load_image) ~= "function" then
+        entry.load_error = "draw.load_image unavailable"
+        return entry
+    end
+    local ok, handle = pcall(draw.load_image, source)
+    if ok and type(handle) == "number" then entry.handle = handle
+    else entry.load_error = tostring(handle) end
+    return entry
+end
+
+local function _image_status(entry)
+    if not entry or not entry.handle then return "failed" end
+    if type(draw.image_failed) == "function" then
+        local ok, f = pcall(draw.image_failed, entry.handle)
+        if ok and f then return "failed" end
+    end
+    if type(draw.image_loaded) == "function" then
+        local ok, l = pcall(draw.image_loaded, entry.handle)
+        if ok and l then return "loaded" end
+    end
+    return "loading"
+end
+
+local function _image_native(entry)
+    if not entry or not entry.handle or type(draw.image_size) ~= "function" then
+        return 0, 0
+    end
+    local ok, w, h = pcall(draw.image_size, entry.handle)
+    if not ok then return 0, 0 end
+    return tonumber(w) or 0, tonumber(h) or 0
+end
+
+local function _fit_contain(x, y, w, h, nw, nh)
+    if nw <= 0 or nh <= 0 or w <= 0 or h <= 0 then return x, y, w, h end
+    local s = math.min(w / nw, h / nh)
+    local dw, dh = nw * s, nh * s
+    return x + (w - dw) * 0.5, y + (h - dh) * 0.5, dw, dh
+end
+
+local function _placeholder(x, y, w, h, status, o)
+    local t = engine.theme
+    o = o or {}
+    local rounding = o.rounding or t.widget_rounding
+    draw.rect_filled(x, y, w, h, o.placeholder_bg or t.image_bg, rounding)
+    if o.no_border ~= true then
+        draw.rect(x, y, w, h, o.border_color or t.image_border, rounding,
+                  o.border_thickness or 1)
+    end
+    local cx, cy = x + w * 0.5, y + h * 0.5
+    if status == "failed" then
+        local col = o.failed_color or t.image_failed
+        local r = math.max(3, math.min(w, h) * 0.18)
+        draw.line(cx - r, cy - r, cx + r, cy + r, col, 1.5)
+        draw.line(cx + r, cy - r, cx - r, cy + r, col, 1.5)
+    else
+        local col = o.loading_color or t.image_loading
+        local dot = math.max(1.5, math.min(3, math.min(w, h) * 0.06))
+        local gap = dot * 3
+        draw.circle_filled(cx - gap, cy, dot, col, 12)
+        draw.circle_filled(cx,       cy, dot, col, 12)
+        draw.circle_filled(cx + gap, cy, dot, col, 12)
+    end
+end
+
+local function _draw_image_box(source, x, y, w, h, o)
+    o = o or {}
+    local entry  = _image_entry(source)
+    local status = _image_status(entry)
+    if status ~= "loaded" or type(draw.image) ~= "function" then
+        _placeholder(x, y, w, h, status, o)
+        return status
+    end
+    if o.background then
+        draw.rect_filled(x, y, w, h, o.background, o.rounding or engine.theme.widget_rounding)
+    end
+    local ix, iy, iw, ih = x, y, w, h
+    if o.fit == nil or o.fit == "contain" then
+        local nw, nh = _image_native(entry)
+        ix, iy, iw, ih = _fit_contain(x, y, w, h, nw, nh)
+    end
+    draw.image(entry.handle, ix, iy, iw, ih, o.tint or {1, 1, 1, 1})
+    if o.border then
+        draw.rect(x, y, w, h, o.border_color or engine.theme.image_border,
+                  o.rounding or engine.theme.widget_rounding, o.border_thickness or 1)
+    end
+    return status
+end
+
+function engine.load_image(source)
+    local e = _image_entry(source)
+    return e and e.handle or nil
+end
+
+function engine.preload_images(sources)
+    local h = {}
+    for i, s in ipairs(sources or {}) do h[i] = engine.load_image(s) end
+    return h
+end
+
+function engine.image_status(source) return _image_status(_image_entry(source)) end
+function engine.image_loaded(source) return engine.image_status(source) == "loaded" end
+function engine.image_failed(source) return engine.image_status(source) == "failed" end
+function engine.image_size(source)   return _image_native(_image_entry(source)) end
+
+function engine.free_image(source)
+    local entry
+    if type(source) == "string" then entry = _S.images[source]
+    elseif type(source) == "number" then
+        for _, c in pairs(_S.images) do
+            if c.handle == source then entry = c break end
+        end
+        if not entry then entry = { handle = source, external = true } end
+    end
+    if not entry or not entry.handle then return false end
+    if type(draw.free_image) == "function" then pcall(draw.free_image, entry.handle) end
+    if type(source) == "string" then _S.images[source] = nil
+    else
+        for url, c in pairs(_S.images) do
+            if c.handle == entry.handle then _S.images[url] = nil end
+        end
+    end
+    return true
+end
+
+function engine.retry_image(source)
+    engine.free_image(source)
+    return engine.load_image(source)
+end
+
+function engine.free_all_images()
+    if type(draw.free_image) == "function" then
+        for _, e in pairs(_S.images) do
+            if e.handle then pcall(draw.free_image, e.handle) end
+        end
+    end
+    _S.images = {}
+end
+
+function engine.image(source, width_or_options, height, tint)
+    local o
+    if type(width_or_options) == "table" then o = width_or_options
+    else o = { width = width_or_options, height = height, tint = tint } end
+    o = o or {}
+
+    local avail  = _content_width()
+    local entry  = _image_entry(source)
+    local status = _image_status(entry)
+    local nw, nh = _image_native(entry)
+
+    local req = o.width or o.size or 64
+    local dw = (req == "fill") and avail or (tonumber(req) or 64)
+    dw = math.max(1, math.min(dw, math.max(1, avail)))
+
+    local dh = o.height or o.size
+    if dh == nil then
+        dh = (nw > 0 and nh > 0) and (dw * nh / nw) or (o.loading_height or dw)
+    end
+    dh = math.max(1, tonumber(dh) or 64)
+
+    local x, y, aw = _alloc(dh)
+    local dx = x
+    if o.align == "center" then dx = x + (aw - dw) * 0.5
+    elseif o.align == "right" then dx = x + aw - dw end
+
+    local hov = _hovered_alloc(dx, y, dw, dh)
+    _S.last_hovered = hov
+    local clicked = o.clickable == true and hov and _S.clicked and not _S.click_used
+    if clicked then _S.click_used = true end
+
+    local snap = {}
+    for k, v in pairs(o) do snap[k] = v end
+
+    _push(y, dh, function()
+        if hov and snap.hover_bg then
+            draw.rect_filled(dx - 2, y - 2, dw + 4, dh + 4, snap.hover_bg,
+                             snap.rounding or engine.theme.widget_rounding)
+        end
+        _draw_image_box(source, dx, y, dw, dh, snap)
+    end)
+
+    return clicked, status, dw, dh
+end
+
+--=============================================================================
+--  TABS
+--=============================================================================
+
+local function _tab_info(tab, index)
+    if type(tab) == "string" then return tab, tab, nil, false, nil end
+    if type(tab) ~= "table" then
+        local s = tostring(tab)
+        return s, s, nil, false, nil
+    end
+    local id = tab.id or tab.value or tab[1] or tostring(index)
+    local label = tab.label or tab.name or tab[2]
+    if label == nil then label = tostring(id) end
+    return id, label, tab.image or tab.icon or tab[3], tab.disabled == true, tab
+end
+
+local function _trim(text, max_w, size)
+    text = tostring(text or "")
+    if max_w <= 0 then return "" end
+    if draw.get_text_size(text, size) <= max_w then return text end
+    local suffix = "..."
+    if draw.get_text_size(suffix, size) > max_w then return "" end
+    local lo, hi, best = 0, #text, suffix
+    while lo <= hi do
+        local mid = math.floor((lo + hi) * 0.5)
+        local cand = text:sub(1, mid) .. suffix
+        if draw.get_text_size(cand, size) <= max_w then best = cand; lo = mid + 1
+        else hi = mid - 1 end
+    end
+    return best
+end
+
+function engine.tabs(id, tabs, default, options)
+    options = options or {}
+    tabs = tabs or {}
+    local count = #tabs
+    if count == 0 then return nil end
+
+    local first_enabled, valid = nil, {}
+    for i = 1, count do
+        local tid, _, _, disabled = _tab_info(tabs[i], i)
+        valid[tid] = not disabled
+        if not disabled and first_enabled == nil then first_enabled = tid end
+    end
+
+    local selected = _get(id, default == nil and first_enabled or default)
+    if not valid[selected] then
+        selected = first_enabled
+        _set(id, selected)
+    end
+
+    local t       = engine.theme
+    local avail   = _content_width()
+    local spacing = options.spacing or t.tab_spacing
+    local row_sp  = options.row_spacing or spacing
+    local tab_h   = options.height or t.tab_height
+    local min_w   = options.min_width or 72
+
+    local columns
+    if options.columns then
+        columns = math.max(1, math.min(count, math.floor(options.columns)))
+    elseif options.wrap == false then
+        columns = count
+    else
+        columns = math.max(1, math.min(count,
+                  math.floor((avail + spacing) / (min_w + spacing))))
+    end
+
+    local rows    = math.ceil(count / columns)
+    local total_h = rows * tab_h + math.max(0, rows - 1) * row_sp
+    local x, y, aw = _alloc(total_h)
+    local tab_w = (aw - math.max(0, columns - 1) * spacing) / columns
+
+    local previous = selected
+    local snaps = {}
+
+    for i = 1, count do
+        local tid, label, image, disabled, raw = _tab_info(tabs[i], i)
+        local col = (i - 1) % columns
+        local row = math.floor((i - 1) / columns)
+        local tx  = x + col * (tab_w + spacing)
+        local ty  = y + row * (tab_h + row_sp)
+        local hov = not disabled and _hovered_alloc(tx, ty, tab_w, tab_h)
+
+        if hov and _S.clicked and not _S.click_used then
+            selected = tid
+            _set(id, selected)
+            _S.click_used = true
+        end
+
+        snaps[#snaps + 1] = {
+            id = tid, label = label, image = image, disabled = disabled,
+            raw = raw, x = tx, y = ty, w = tab_w, h = tab_h, hovered = hov,
+        }
+    end
+
+    if selected ~= previous and type(options.on_change) == "function" then
+        pcall(options.on_change, selected, previous)
+    end
+
+    local sel = selected
+    local o = {}
+    for k, v in pairs(options) do o[k] = v end
+
+    _push(y, total_h, function()
+        for _, tab in ipairs(snaps) do
+            local active = tab.id == sel
+            local bg
+            if tab.disabled then bg = o.disabled_bg or t.tab_bg
+            elseif active then bg = o.active_bg or t.tab_active
+            elseif tab.hovered then bg = o.hovered_bg or t.tab_hovered
+            else bg = o.bg or t.tab_bg end
+
+            local rnd = o.rounding or t.tab_rounding
+            draw.rect_filled(tab.x, tab.y, tab.w, tab.h, bg, rnd)
+            draw.rect(tab.x, tab.y, tab.w, tab.h,
+                      o.border_color or t.tab_border, rnd, o.border_thickness or 1)
+
+            if active then
+                local ih = o.indicator_height or 2
+                draw.rect_filled(tab.x + 2, tab.y + tab.h - ih, tab.w - 4, ih,
+                                 o.indicator_color or t.accent, 0)
+            end
+
+            local pad = o.padding or t.tab_padding
+            local isz = math.min(o.icon_size or t.tab_icon_size,
+                                 math.max(1, tab.h - pad * 2))
+            local igap = o.icon_spacing or 5
+            local has_icon = tab.image ~= nil
+            local fsz = o.font_size or t.font_size
+
+            local tcol
+            if tab.disabled then tcol = o.disabled_text or t.text_dim
+            elseif active or tab.hovered then tcol = o.active_text or t.text_hovered
+            else tcol = o.text_color or t.text end
+
+            local avail_text = tab.w - pad * 2
+            if has_icon then avail_text = avail_text - isz - igap end
+            local label = _trim(tab.label, avail_text, fsz)
+
+            local tw, th = draw.get_text_size(label, fsz)
+            local cw = tw + (has_icon and (isz + (label ~= "" and igap or 0)) or 0)
+            local cx = tab.x + (tab.w - cw) * 0.5
+
+            if has_icon then
+                local iy = tab.y + (tab.h - isz) * 0.5
+                local tint = (tab.raw and tab.raw.tint)
+                    or (active and o.active_tint) or o.inactive_tint
+                    or {1, 1, 1, tab.disabled and 0.35 or 1}
+                _draw_image_box(tab.image, cx, iy, isz, isz, {
+                    fit = "contain", tint = tint, no_border = true,
+                    placeholder_bg = o.icon_placeholder_bg or {0, 0, 0, 0},
+                    loading_color = o.icon_loading_color or t.text_dim,
+                    failed_color = o.icon_failed_color or t.image_failed,
+                    rounding = 0,
+                })
+                cx = cx + isz + (label ~= "" and igap or 0)
+            end
+
+            draw.text(cx, tab.y + (tab.h - th) * 0.5, label, tcol, fsz)
+        end
+    end)
+
+    return selected
+end
+
+engine.tab_bar = engine.tabs
+
+function engine.get_tab(id)         return _S.values[id] end
+function engine.set_tab(id, tab_id) _S.values[id] = tab_id end
+function engine.is_tab(id, tab_id)  return _S.values[id] == tab_id end
+
+--=============================================================================
+--  CONFIG
+--  Serialises every widget value plus optional window geometry.
+--  Values are type-tagged so booleans survive the round trip.
+--=============================================================================
+
+local function _is_internal(key)
+    return key:find("__open", 1, true)
+        or key:find("__waiting", 1, true)
+        or key:find("__release", 1, true)
+end
+
+local function _encode(v)
+    local ty = type(v)
+    if ty == "boolean" then return "b:" .. (v and "1" or "0") end
+    if ty == "number"  then return "n:" .. tostring(v) end
+    if ty == "string"  then return "s:" .. v end
+    if ty == "table" then
+        local parts = {}
+        for i = 1, #v do
+            local e = v[i]
+            if type(e) == "boolean" then parts[#parts + 1] = e and "1" or "0"
+            elseif type(e) == "number" then parts[#parts + 1] = tostring(e)
+            else parts[#parts + 1] = "" end
+        end
+        local kind = (type(v[1]) == "boolean") and "B" or "N"
+        return "t" .. kind .. ":" .. table.concat(parts, ",")
+    end
+    return nil
+end
+
+local function _decode(s)
+    local tag, body = s:match("^(%a+):(.*)$")
+    if not tag then return nil end
+    if tag == "b" then return body == "1" end
+    if tag == "n" then return tonumber(body) end
+    if tag == "s" then return body end
+    if tag == "tB" or tag == "tN" then
+        local out = {}
+        for item in (body .. ","):gmatch("([^,]*),") do
+            if tag == "tB" then out[#out + 1] = (item == "1")
+            else out[#out + 1] = tonumber(item) or 0 end
+        end
+        return out
+    end
+    return nil
+end
+
+-- engine.save_config(path, { windows = true })
+function engine.save_config(path, opts)
+    opts = opts or {}
+    local ok, err = pcall(function()
+        local f = io.open(path, "w")
+        if not f then error("cannot open " .. tostring(path)) end
+        f:write("# 8xEngine config v", engine.VERSION, "\n")
+
+        local keys = {}
+        for k in pairs(_S.values) do
+            if not _is_internal(k) then keys[#keys + 1] = k end
+        end
+        table.sort(keys)
+
+        for _, k in ipairs(keys) do
+            local enc = _encode(_S.values[k])
+            if enc then f:write("v ", k, " ", enc, "\n") end
+        end
+
+        if opts.windows then
+            for id, w in pairs(_S.windows) do
+                f:write(string.format("w %s %d %d %d %d %s\n",
+                    id, math.floor(w.x), math.floor(w.y),
+                    math.floor(w.w), math.floor(w.max_h),
+                    w.open and "1" or "0"))
+            end
+        end
+
+        f:close()
+    end)
+    if not ok then return false, err end
+    return true
+end
+
+function engine.load_config(path, opts)
+    opts = opts or {}
+    local ok, err = pcall(function()
+        local f = io.open(path, "r")
+        if not f then error("no config at " .. tostring(path)) end
+        for line in f:lines() do
+            if line:sub(1, 1) ~= "#" then
+                local kind, rest = line:match("^(%a) (.+)$")
+                if kind == "v" then
+                    local key, enc = rest:match("^(%S+) (.+)$")
+                    if key then
+                        local val = _decode(enc)
+                        if val ~= nil then _S.values[key] = val end
+                    end
+                elseif kind == "w" and opts.windows ~= false then
+                    local id, x, y, w, mh, open =
+                        rest:match("^(%S+) (%-?%d+) (%-?%d+) (%d+) (%d+) ([01])$")
+                    if id then
+                        engine.set_pos(id, tonumber(x), tonumber(y))
+                        engine.set_size(id, tonumber(w), tonumber(mh))
+                        engine.set_open(id, open == "1")
+                    end
+                end
+            end
+        end
+        f:close()
+    end)
+    if not ok then return false, err end
+    return true
+end
+
+-- %LOCALAPPDATA%\Project Vector\Scripts\<name>
+function engine.config_path(name)
+    local appdata = os.getenv("LOCALAPPDATA")
+    if appdata then
+        return appdata .. "\\Project Vector\\Scripts\\" .. name
+    end
+    return name
+end
+
+--=============================================================================
+--  KEY HELPERS
+--=============================================================================
+
+local _key_state = {}
+
+-- True only on the frame the key transitions from up to down.
+function engine.key_pressed(vk)
+    local held = input.is_key_down(vk)
+    local prev = _key_state[vk]
+    _key_state[vk] = held
+    return held and not prev
+end
+
+function engine.key_down(vk) return input.is_key_down(vk) end
+
+print("[8xEngine] loaded  v" .. engine.VERSION)
